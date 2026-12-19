@@ -364,10 +364,8 @@ One of them fails if the numbers on this page stop matching what the program pri
 
 | If you need | Start here |
 |---|---|
-| An agent that works inside your own systems | [AI agent development](https://slashdev.io/ai-agent-development) |
-| New leads answered and sorted | [AI lead qualification](https://slashdev.io/ai-lead-qualification) |
-| AI that can work with patient data | [HIPAA-compliant AI](https://slashdev.io/hipaa-compliant-ai) |
-| Your CRM connected to everything else | [CRM integration](https://slashdev.io/crm-integration) |
+| An agent that works inside your own systems | [AI agents that update your CRM and ERP](https://slashdev.io/enterprise-ai/production-ai-agents-crm-erp-write-access) |
+| Testing, monitoring and cost control | [Running AI agents day to day](https://slashdev.io/enterprise-ai/ai-evals-observability-cost-control) |
 
 We built an agent that answers inbound leads by web, email and SMS. Read the [Scale With Funding case study](https://slashdev.io/our-portfolio/scale-with-funding), or **[book a call](https://slashdev.io/book)**.
 
