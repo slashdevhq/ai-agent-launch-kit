@@ -39,11 +39,11 @@ class Blocked(Exception):
 
 LONGEST = 1000  # Longer text is left out of the log. The policy limits are lower anyway.
 LONGEST_LINE = 5000  # The same for all the details of one request together.
-SECRET_NAMES = re.compile(r"pass|pwd|secret|token|api_?key|authorization|ssn|card|cvv|iban", re.I)
+SECRET_NAMES = re.compile(r"pass|pwd|^pw$|secret|token|(?:api|private|access)_?key|credential|authorization|ssn|card|cvv|iban", re.I)
 PATTERNS = [
     (re.compile(r"://[^/\s:@]+:[^/\s@]+@"), "://[hidden]@"),
     # From a word like "password" to the end of the line, or the next line if the value is there.
-    (re.compile(r"(?:pass(?:word|code|phrase|wd)|(?<![a-z])pass(?![a-z])|pwd|secret(?!ar)|token|api[ _-]?key)"
+    (re.compile(r"(?:pass(?:word|code|phrase|wd)|(?<![a-z])pass(?![a-z])|pwd|secret(?!ar)|token|(?:api|private|access)[ _-]?key|credential)"
                 r"(?:s?(?:\s+(?:is|was)\b)?\s*[:=]?\s*\n\s*)?[^\n]*", re.I), "[secret]"),
     (re.compile(r"(?<![a-z])(?:code|pin)(?![a-z])\D{0,10}\d{3,8}\b", re.I), "[secret]"),
     (re.compile(r"\b(?:sk|pk|rk|xox[a-z])[-_][\w-]{12,}|\bgh[a-z]_\w{16,}|\bgithub_pat_\w{16,}"

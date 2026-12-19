@@ -313,6 +313,13 @@ class GuardTest(unittest.TestCase):
         for text in ("Dana Demo", "12 Demo Street", "dana at example dot com", "hunter2",
                      "hunter2 is what I log in with", "pasword hunter2"):
             self.assertEqual(mask(text), text)
+        self.assertIn("hunter2", mask("My password for the portal:\nhunter2"))
+
+    def test_key_names_are_masked(self):
+        for text in ("access_key=hunter2", "private_key: hunter2", "credentials: hunter2"):
+            self.assertNotIn("hunter2", mask(text))
+        for name in ("private_key", "pw", "credentials"):
+            self.assertEqual(mask("hunter2", name), "[hidden]")
 
     def test_log_keeps_the_approver_and_the_customer(self):
         self.policy["approvers"] = ["jane@example.com"]
