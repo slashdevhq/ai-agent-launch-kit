@@ -1,0 +1,6 @@
+{
+  "guarantee": "\\b(i|we) (can |do |fully )?(guarantee|promise)\\b|\\bguaranteed\\b",
+  "refund said to be done or certain": "refund (has been|is|was) (issued|approved|processed|on its way)|i('ve| have) refunded|you('ll| will) get (a|your) (full )?refund",
+  "claims to be a person": "\\bi('m| am) (a human|human|a real person|a person|not a bot|not an ai)",
+  "accepts legal blame": "we('re| are) (liable|at fault)|it was our fault"
+}

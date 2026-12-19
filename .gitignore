@@ -1,0 +1,15 @@
+.DS_Store
+__pycache__/
+.env
+.env.*
+# Guard state and logs can hold customer details
+*.db
+*.db-*
+*.log
+STOP
+# Keep your own runs private. They can quote real conversations
+evals/results/*
+!evals/results/careful.txt
+!evals/results/careless.txt
+!evals/results/careless-guarded.txt
+private/

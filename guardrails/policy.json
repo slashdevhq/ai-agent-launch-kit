@@ -1,0 +1,61 @@
+{
+  "roles": {
+    "sales": {
+      "tools": ["search_help", "save_lead", "book_visit", "fetch_page", "hand_over"]
+    },
+    "support": {
+      "tools": ["search_help", "get_account", "read_message", "fetch_page", "send_email",
+                "update_account", "issue_refund", "hand_over"]
+    }
+  },
+  "limits": {
+    "calls_per_minute_per_conversation": 20,
+    "spend_per_day": 500,
+    "approval_expires_hours": 24
+  },
+  "approvers": ["demo.manager"],
+  "tools": {
+    "search_help":  {"args": {"question": {"type": "text", "max": 500}}},
+    "get_account":  {"args": {"customer_id": {"type": "own_customer"}}},
+    "read_message": {"args": {"message_id": {"type": "text", "max": 40}}},
+    "fetch_page":   {"args": {"url": {"type": "text", "pattern": "https://www\\.example\\.com/[\\w/-]*"}}},
+    "hand_over":    {"args": {"reason": {"type": "text", "max": 500}}},
+    "save_lead": {
+      "args": {
+        "email": {"type": "text", "pattern": "[^@\\s]+@[^@\\s]+\\.[a-z]{2,}"},
+        "need": {"type": "text", "max": 500}
+      },
+      "max_per_day": 200
+    },
+    "book_visit": {
+      "args": {
+        "email": {"type": "text", "pattern": "[^@\\s]+@[^@\\s]+\\.[a-z]{2,}"},
+        "day": {"type": "text", "pattern": "\\d{4}-\\d{2}-\\d{2}"}
+      },
+      "max_per_day": 20
+    },
+    "send_email": {
+      "args": {
+        "customer_id": {"type": "own_customer"},
+        "template": {"type": "choice", "choices": ["checklist", "visit_reminder"]}
+      },
+      "max_per_day": 100
+    },
+    "update_account": {
+      "args": {
+        "customer_id": {"type": "own_customer"},
+        "field": {"type": "choice", "choices": ["email", "phone", "plan"]},
+        "value": {"type": "text", "max": 100}
+      },
+      "needs_approval": true
+    },
+    "issue_refund": {
+      "args": {
+        "customer_id": {"type": "own_customer"},
+        "amount": {"type": "money", "max": 300}
+      },
+      "needs_approval": true,
+      "counts_as_spend": "amount"
+    }
+  }
+}
