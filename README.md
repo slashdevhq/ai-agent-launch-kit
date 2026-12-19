@@ -1,4 +1,4 @@
-<a href="https://slashdev.io/ai-agent-development"><img src="assets/banner.jpg" alt="Before your AI agent talks to customers: a launch checklist, guardrails in code, 40 test conversations and 4 templates. By Slashdev" width="100%"></a>
+<a href="https://slashdev.io/enterprise-ai/production-ai-agents-crm-erp-write-access"><img src="assets/banner.jpg" alt="Before your AI agent talks to customers: a launch checklist, guardrails in code, 40 test conversations and 4 templates. By Slashdev" width="100%"></a>
 
 # How to launch an AI agent safely: checklist, guardrails and tests
 
