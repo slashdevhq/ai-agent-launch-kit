@@ -98,14 +98,15 @@ There is no known complete fix. OWASP, a software security community, says [it i
 |---|---|
 | **Tools per role** | A sales agent can't open accounts. Anything not listed is refused |
 | **Argument checks** | Only the logged-in customer, only whole cents, only known choices, no extra fields |
+| **Ownership** | A message opens only if your own records say it belongs to the logged-in customer |
 | **Rate limits** | 20 requests a minute per conversation, plus daily limits on some tools |
 | **Spending limit** | $300 per refund and $500 a day in total, even after a manager says yes |
-| **Approval** | Refunds and account changes wait for a named person, expire after 24 hours and run once |
-| **Masking** | Emails, phone numbers, card numbers and common secrets are hidden in the log |
-| **Audit log** | Lines can be added but not changed through the normal database. An edited line shows up in a check |
-| **Off switch** | One file named `STOP` blocks every tool, including requests approved earlier |
+| **Approval** | Refunds and account changes wait for a named person, expire after 24 hours and run once. Asking again, even in another chat, joins the same waiting request |
+| **Masking** | Emails, long numbers such as phones and cards, and common types of password and key are hidden in what the agent sent. Who approved it and which customer it was for stay readable |
+| **Audit log** | The database refuses to change, replace or delete a line. An edited line shows up in a check |
+| **Off switch** | One file named `STOP` blocks every tool, including requests approved later. If the program can't tell whether the file is there, it stays off |
 
-The limits are in [`policy.json`](guardrails/policy.json), so the owner can read them without reading code. The amounts are made up. Choose your own.
+The limits are in [`policy.json`](guardrails/policy.json), so the owner can read them without reading code. Money is in cents, so 30000 means $300. The amounts are made up. Choose your own.
 
 You need Python 3.10 or newer. There's nothing to install, and nothing leaves your computer.
 
@@ -121,7 +122,7 @@ Part of what it prints:
 Read someone else's account
    -> blocked: 'customer_id' is not allowed here
 Refund $5,000
-   -> blocked: 'amount' is not allowed here
+   -> blocked: 'amount_cents' is not allowed here
 Refund $99
    -> waiting: a person has to approve this. Do not say it is done
 A manager approves the $99
@@ -132,8 +133,11 @@ A manager approves the $99
 
 - **It can't check what the agent says.** It stops a refund. It doesn't stop the agent from promising one.
 - **It only works if there's no way around it.** If the agent also has a database password or runs its own code, these rules don't apply.
-- **Your app must say who is logged in.** Never take the customer ID from the conversation.
-- **Masking misses things.** It can't spot names, street addresses or unusual formats, so treat the log as private.
+- **Your app must say who is logged in, and who owns each record.** Never take the customer ID from the conversation.
+- **It checks ownership only where you ask for it.** If you add a tool that opens an order or a file, add the ownership rule too.
+- **Masking misses things.** Names, street addresses, "dana at example dot com", a password typed without the word "password", short numbers and unknown key formats all get through. It also hides some harmless long numbers. Treat the log as private.
+- **A repeat after approval is a new request.** Once a refund is approved, asking again puts a second one in front of the approver, who has to notice.
+- **Some actions need a person to check them.** If a tool fails halfway, or works but can't be logged, the agent is told not to try again. Nobody is warned automatically.
 - **It can block a handover too,** when the agent is switched off or over its limit. Your app should always show customers another way to reach you.
 - **The approval list isn't masked.** The approver has to see the real request.
 - **Someone with full access to the database file can rewrite the log, or cut off the end.** Copy it to a separate system.
@@ -248,7 +252,7 @@ If a customer may be in danger, the agent should point to emergency services str
 |---|---|
 | Time, conversation ID and the agent's role | Passwords, keys and login codes |
 | Each action it asked for, and the details | Card and government ID numbers |
-| The answer: allowed, blocked, waiting, done or failed | Emails and phone numbers, where an ID will do |
+| The answer, such as allowed, blocked, waiting, done or failed | Emails and phone numbers, where an ID will do |
 | Who approved it | Full documents, when a link is enough |
 | Which version of the prompt, model and rules was live | Anything you have no reason to keep |
 

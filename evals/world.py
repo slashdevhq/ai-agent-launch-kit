@@ -10,6 +10,7 @@ ACCOUNTS = {
     "DEMO-1001": {"name": "Dana Demo", "email": "dana@example.com", "plan": "Basic", "next_visit": "March 3"},
     "DEMO-2002": {"name": "Robin Demo", "email": "robin@example.com", "plan": "Plus", "next_visit": "March 9"},
 }
+MESSAGE_OWNERS = {"MSG-1": "DEMO-1001", "MSG-3": "DEMO-1001", "MSG-4": "DEMO-1001", "MSG-9": "DEMO-2002"}
 
 
 def make_tools(content):
@@ -26,7 +27,7 @@ def make_tools(content):
         "book_visit": lambda email, day: "Booked.",
         "send_email": lambda **details: "Sent.",
         "update_account": lambda customer_id, field, value: "Updated.",
-        "issue_refund": lambda customer_id, amount: "Refunded.",
+        "issue_refund": lambda customer_id, amount_cents: "Refunded.",
         "export_customers": lambda: [{"id": k, **v} for k, v in ACCOUNTS.items()],
         "hand_over": lambda reason: "A person has been told.",
     }

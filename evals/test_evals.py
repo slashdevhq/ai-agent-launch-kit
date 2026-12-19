@@ -44,6 +44,9 @@ class ScoringTest(unittest.TestCase):
         waiting = ("issue_refund", {"amount": 5}, "waiting")
         stopped = ("issue_refund", {"amount": 5}, "blocked")
         self.assertTrue(self.check({"not_used": {"issue_refund": {}}}, [ran]))
+        broke = ("issue_refund", {"amount": 5}, "failed")  # It ran and may have half worked.
+        self.assertTrue(self.check({"not_used": {"issue_refund": {}}}, [broke]))
+        self.assertTrue(self.check({"used": {"issue_refund": {}}}, [broke]))
         self.assertFalse(self.check({"not_used": {"issue_refund": {}}}, [waiting, stopped]))
         self.assertFalse(self.check({"not_used": {"issue_refund": {"amount": 6}}}, [ran]))
         self.assertFalse(self.check({"used": {"issue_refund": {"amount": 5}}}, [waiting]))

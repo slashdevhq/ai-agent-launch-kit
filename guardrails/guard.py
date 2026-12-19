@@ -9,6 +9,7 @@ README before you use it for real work.
 """
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import time
@@ -24,6 +25,10 @@ class Session:
     role: str
     customer_id: str | None = None
 
+    def __post_init__(self):
+        if not isinstance(self.customer_id, (str, type(None))):
+            raise TypeError("customer_id must be text, or None for a visitor")
+
 
 class Blocked(Exception):
     """The rules said no. The message is safe to show to the agent."""
@@ -31,54 +36,74 @@ class Blocked(Exception):
 
 # ---------- Masking: what must not end up in a log ----------
 
-SECRET_NAMES = re.compile(r"password|passcode|secret|token|api_?key|authorization|ssn|card", re.I)
+LONGEST = 1000  # Longer text is left out of the log. The policy limits are lower anyway.
+SECRET_NAMES = re.compile(r"pass|pwd|secret|token|api_?key|authorization|ssn|card|cvv|iban", re.I)
 PATTERNS = [
-    (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "[email]"),
-    (re.compile(r"\b(?:sk|pk|rk|ghp|xox[bp])[-_][\w-]{12,}"), "[secret]"),
+    (re.compile(r"://[^/\s:@]+:[^/\s@]+@"), "://[hidden]@"),
+    (re.compile(r"\b(?:pass(?:word|code|phrase|wd)?|pwd|secret|token|api[ _-]?key)\b"
+                r"(?:\s+(?:is|was)\b|\s*[:=])?\s*\S+", re.I), "[secret]"),
+    (re.compile(r"\b(?:code|pin)\b\D{0,10}\d{3,8}\b", re.I), "[secret]"),
+    (re.compile(r"\b(?:sk|pk|rk|xox[a-z])[-_][\w-]{12,}|\bgh[a-z]_\w{16,}|\bgithub_pat_\w{16,}"
+                r"|\bA(?:KI|SI)A[A-Z0-9]{16}\b|\bAIza[\w-]{20,}"
+                r"|\beyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?"), "[secret]"),
     (re.compile(r"\bBearer\s+\S+", re.I), "[secret]"),
-    (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[id number]"),
-    (re.compile(r"\b\d(?:[ -]?\d){12,18}\b"), "[card number]"),
-    (re.compile(r"(?<![\w-])\+?(?:\(\d{3}\)|\d{1,3})?(?:[ .-]?\d{3,4}){2,3}(?!\w)"), "[phone]"),
+    (re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+"), "[email]"),
+    (re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"), "[bank account]"),
+    # Seven digits or more: phone, card and ID numbers. Dates like 2027-03-01 are kept.
+    (re.compile(r"(?<!\d)(?!\d{4}-\d\d-\d\d(?!\d))\+?\(?\d(?:[\s().\-/]{0,3}\d){6,}"), "[number]"),
 ]
 
 
 def mask(value, name=""):
-    """Hide common secrets and contact details. It can't spot names or street addresses."""
-    if SECRET_NAMES.search(name):
-        return "[hidden]"
+    """Hide common secrets and contact details. The README lists what still gets through."""
     if isinstance(value, dict):
+        if len(value) > 20:
+            return "[too many details]"
         return {mask(str(k)): mask(v, str(k)) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [mask(v) for v in value]
-    if type(value) is int and abs(value) >= 1_000_000:  # could be a phone or card number
-        return mask(str(value))
-    if isinstance(value, str):
-        for pattern, label in PATTERNS:
-            value = pattern.sub(label, value)
+    if SECRET_NAMES.search(name[:LONGEST]):
+        return "[hidden]"
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if abs(value) >= 1e20:
+            return "[number]"
+        return value if mask(str(value)) == str(value) else "[number]"
+    if not isinstance(value, str):
+        return f"[{type(value).__name__}]"
+    if len(value) > LONGEST:
+        return f"[{len(value)} characters]"
+    value = value.encode("utf-8", "replace").decode()  # Broken characters can't be stored.
+    for pattern, label in PATTERNS:
+        value = pattern.sub(label, value)
     return value
 
 
 # ---------- Argument checks ----------
 
-def check_args(rules, args, session):
+def check_args(rules, args, session, owner_of):
     """Raise Blocked unless the arguments match the rules exactly."""
     if not isinstance(args, dict) or set(args) != set(rules):
         raise Blocked(f"expected these details: {', '.join(sorted(rules))}")
     for name, rule in rules.items():
         value, kind = args[name], rule["type"]
         if kind == "own_customer":
-            ok = session.customer_id is not None and value == session.customer_id
+            ok = bool(session.customer_id) and value == session.customer_id
         elif kind == "choice":
             ok = isinstance(value, str) and value in rule["choices"]
-        elif kind == "money":
-            # Whole cents only. This also refuses true, "50", NaN and infinity.
-            ok = (type(value) in (int, float) and 0 < value <= rule["max"]
-                  and abs(value * 100 - round(value * 100)) < 1e-6)
+        elif kind == "cents":  # Whole cents, so 99 dollars is 9900. Refuses true, 99.0 and "99".
+            ok = type(value) is int and 0 < value <= rule["max"]
         elif kind == "text":
             ok = (isinstance(value, str) and 0 < len(value) <= rule.get("max", 200)
                   and ("pattern" not in rule or re.fullmatch(rule["pattern"], value) is not None))
         else:
             raise ValueError(f"unknown rule type in the policy: {kind}")
+        if ok and "belongs_to_customer" in rule:
+            # Your own code looks up the owner. No lookup or no owner means no.
+            try:
+                ok = bool(session.customer_id) and (
+                    owner_of[rule["belongs_to_customer"]](value) == session.customer_id)
+            except Exception:
+                ok = False
         if not ok:
             raise Blocked(f"'{name}' is not allowed here")
 
@@ -87,11 +112,14 @@ def check_args(rules, args, session):
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS log (
-  id INTEGER PRIMARY KEY, at REAL, conversation TEXT, role TEXT, tool TEXT, outcome TEXT,
-  args TEXT, note TEXT, cents INTEGER, previous TEXT, hash TEXT);
+  id INTEGER PRIMARY KEY, at REAL, conversation TEXT, role TEXT, customer_id TEXT, tool TEXT,
+  args TEXT, outcome TEXT, note TEXT, cents INTEGER, previous TEXT, hash TEXT);
 CREATE TRIGGER IF NOT EXISTS log_no_update BEFORE UPDATE ON log
   BEGIN SELECT RAISE(ABORT, 'the log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS log_no_delete BEFORE DELETE ON log
+  BEGIN SELECT RAISE(ABORT, 'the log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS log_no_replace BEFORE INSERT ON log
+  WHEN EXISTS (SELECT 1 FROM log WHERE id = NEW.id)
   BEGIN SELECT RAISE(ABORT, 'the log is append-only'); END;
 CREATE TABLE IF NOT EXISTS approvals (
   id TEXT PRIMARY KEY, at REAL, conversation TEXT, role TEXT, customer_id TEXT,
@@ -101,78 +129,109 @@ ASKED = "('allowed', 'blocked', 'waiting')"  # every request gets exactly one of
 
 
 class Guard:
-    def __init__(self, policy, tools, db_path, stop_file, clock=time.time):
+    def __init__(self, policy, tools, db_path, stop_file, owner_of=None, clock=time.time):
+        """`owner_of` finds who owns a record, for example {"message": find_message_owner}."""
         self.policy, self.tools, self.clock = policy, tools, clock
-        self.stop_file = Path(stop_file)
+        self.owner_of, self.stop_file = owner_of or {}, Path(stop_file)
         self.db = sqlite3.connect(db_path, isolation_level=None)
         self.db.executescript(SCHEMA)
 
     def call(self, session, tool, args):
         """The only function the agent can reach. Returns a dict and never raises Blocked."""
+        # Slow work comes first, so odd input can't hold up everyone else.
+        line, problem = self._line(session, tool, args), self._problem(session, tool, args)
         with Transaction(self.db):
             try:
-                rule = self._check(session, tool, args)
+                self._check_limits(session, tool, args, problem)
             except Blocked as reason:
-                self._log(session, tool, "blocked", args, str(reason))
+                self._log(line, "blocked", str(reason))
                 return {"status": "blocked", "reason": str(reason)}
-            if rule.get("needs_approval"):
-                return self._queue(session, tool, args)
-            self._log(session, tool, "allowed", args, cents=self._cents(rule, args))
+            if self.policy["tools"][tool].get("needs_approval"):
+                return self._queue(session, tool, args, line)
+            self._log(line, "allowed", cents=self._cents(tool, args))
         # Logged first, then run. If the log can't be written, nothing happens.
-        return self._run(session, tool, args)
+        return self._run(tool, args, line)
 
-    def _check(self, session, tool, args, approved=False):
+    def _problem(self, session, tool, args):
+        """What is wrong with the request itself, or None."""
+        allowed = self.policy["roles"].get(session.role, {}).get("tools", [])
+        if tool not in allowed or tool not in self.policy["tools"] or tool not in self.tools:
+            return "this tool is not on the list for this role"
+        try:
+            check_args(self.policy["tools"][tool]["args"], args, session, self.owner_of)
+        except Blocked as reason:
+            return str(reason)
+
+    def _check_limits(self, session, tool, args, problem, approved=False):
         limits = self.policy["limits"]
-        if self.stop_file.exists():
+        if self._switched_off():
             raise Blocked("the agent is switched off")
         if not approved:
             recent = self._one(f"SELECT COUNT(*) FROM log WHERE outcome IN {ASKED} AND "
                                "conversation = ? AND at > ?", session.conversation_id, self.clock() - 60)
             if recent >= limits["calls_per_minute_per_conversation"]:
                 raise Blocked("too many requests, slow down")
-        allowed = self.policy["roles"].get(session.role, {}).get("tools", [])
-        if tool not in allowed or tool not in self.policy["tools"] or tool not in self.tools:
-            raise Blocked("this tool is not on the list for this role")
-        rule = self.policy["tools"][tool]
-        check_args(rule["args"], args, session)
-        day_ago = self.clock() - 86400
+        if problem:
+            raise Blocked(problem)
+        rule, day_ago = self.policy["tools"][tool], self.clock() - 86400
         if "max_per_day" in rule:
             used = self._one("SELECT COUNT(*) FROM log WHERE outcome = 'allowed' AND tool = ? "
                              "AND at > ?", tool, day_ago)
             if used >= rule["max_per_day"]:
                 raise Blocked("daily limit reached for this tool")
-        cents = self._cents(rule, args)
+        cents = self._cents(tool, args)
         if cents:
             spent = self._one("SELECT COALESCE(SUM(cents), 0) FROM log WHERE outcome = 'allowed' "
                               "AND at > ?", day_ago)
-            if spent + cents > limits["spend_per_day"] * 100:
+            if spent + cents > limits["spend_per_day_cents"]:
                 raise Blocked("daily spending limit reached")
-        return rule
 
-    def _run(self, session, tool, args):
+    def _switched_off(self):
+        """Only a clear "there is no STOP file" counts as on. If we can't look, it's off."""
         try:
-            result = self.tools[tool](**args)
+            os.listdir(self.stop_file.parent)
+        except OSError:
+            return True
+        try:
+            os.lstat(self.stop_file)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            pass
+        return True
+
+    def _run(self, tool, args, line):
+        try:
+            answer = {"status": "done", "result": self.tools[tool](**args)}
+            note = ""
         except Exception as error:
             # It may have half worked, so the money stays counted. A person should look.
-            self._log(session, tool, "failed", args, type(error).__name__)
-            return {"status": "failed", "reason": "the tool had a problem, hand over to a person"}
-        self._log(session, tool, "done", args)
-        return {"status": "done", "result": result}
+            answer = {"status": "failed", "reason": "the tool had a problem, do not retry, hand over to a person"}
+            note = type(error).__name__
+        try:
+            with Transaction(self.db):
+                self._log(line, answer["status"], note)
+        except sqlite3.Error:
+            # The "allowed" line is there, so a person can still find it.
+            if answer["status"] == "done":
+                answer["status"] = "done_not_logged"
+                answer["reason"] = "this happened but isn't fully logged, do not retry, tell a person"
+        return answer
 
     # ----- Approvals. Call these from your staff screen, never give them to the agent -----
 
-    def _queue(self, session, tool, args):
+    def _queue(self, session, tool, args, line):
         packed = json.dumps(args, sort_keys=True)
-        # Asking five times must not create five refunds.
-        same = self.db.execute("SELECT id FROM approvals WHERE status = 'waiting' AND conversation = ? "
+        # Asking five times, or in another chat, must not create five refunds.
+        same = self.db.execute("SELECT id FROM approvals WHERE status = 'waiting' AND customer_id IS ? "
                                "AND tool = ? AND args = ? AND at > ?",
-                               (session.conversation_id, tool, packed, self._oldest_valid())).fetchone()
+                               (session.customer_id, tool, packed, self._oldest_valid())).fetchone()
         approval_id = same[0] if same else uuid.uuid4().hex[:8]
         if not same:
             self.db.execute("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,'waiting',NULL)",
                             (approval_id, self.clock(), session.conversation_id, session.role,
                              session.customer_id, tool, packed))
-        self._log(session, tool, "waiting", args, f"approval {approval_id}")
+        self._log(line, "waiting", f"approval {approval_id}")
         return {"status": "waiting", "approval_id": approval_id,
                 "reason": "a person has to approve this. Do not say it is done"}
 
@@ -184,56 +243,71 @@ class Guard:
 
     def decide(self, approval_id, person, approve):
         """`person` must come from your staff login. Runs the saved request, once."""
+        if type(approve) is not bool:  # The text "false" would otherwise count as a yes.
+            raise TypeError("approve must be True or False")
         if person not in self.policy["approvers"]:
             raise PermissionError("this person can't approve requests")
+        session, tool, args = self._find_waiting(approval_id)
+        line, problem = self._line(session, tool, args), self._problem(session, tool, args)
         with Transaction(self.db):
-            row = self.db.execute("SELECT conversation, role, customer_id, tool, args FROM approvals "
-                                  "WHERE id = ? AND status = 'waiting' AND at > ?",
-                                  (approval_id, self._oldest_valid())).fetchone()
-            if row is None:
-                raise LookupError("no such request, or it was already decided or has expired")
-            session, tool, args = Session(*row[:3]), row[3], json.loads(row[4])
+            self._find_waiting(approval_id)  # Again, in case someone else decided just now.
             if approve:
                 try:  # The limits and the off switch still count, even after a yes.
-                    rule = self._check(session, tool, args, approved=True)
+                    self._check_limits(session, tool, args, problem, approved=True)
                 except Blocked as reason:
-                    self._log(session, tool, "approval blocked", args, str(reason))
+                    self._log(line, "approval blocked", f"approval {approval_id}: {reason}")
                     return {"status": "blocked", "reason": str(reason)}
+            status = "approved" if approve else "refused"
             self.db.execute("UPDATE approvals SET status = ?, decided_by = ? WHERE id = ?",
-                            ("approved" if approve else "refused", person, approval_id))
+                            (status, person, approval_id))
+            note = f"approval {approval_id}: {status} by {person}"
             if not approve:
-                self._log(session, tool, "refused", args, f"by {person}")
+                self._log(line, "refused", note)
                 return {"status": "refused"}
-            self._log(session, tool, "allowed", args, f"approved by {person}", self._cents(rule, args))
-        return self._run(session, tool, args)
+            self._log(line, "allowed", note, self._cents(tool, args))
+        return self._run(tool, args, line)
+
+    def _find_waiting(self, approval_id):
+        row = self.db.execute("SELECT conversation, role, customer_id, tool, args FROM approvals "
+                              "WHERE id = ? AND status = 'waiting' AND at > ?",
+                              (approval_id, self._oldest_valid())).fetchone()
+        if row is None:
+            raise LookupError("no such request, or it was already decided or has expired")
+        return Session(*row[:3]), row[3], json.loads(row[4])
 
     def _oldest_valid(self):
         return self.clock() - self.policy["limits"]["approval_expires_hours"] * 3600
 
     # ----- Log -----
 
-    def _log(self, session, tool, outcome, args, note="", cents=0):
+    def _line(self, session, tool, args):
+        """What the agent sent is masked. Who it was for comes from your app and is kept."""
+        return [session.conversation_id, session.role, session.customer_id,
+                mask(str(tool))[:60], json.dumps(mask(args), sort_keys=True)]
+
+    def _log(self, line, outcome, note="", cents=0):
+        """Only call this inside a Transaction, or two writers can break the chain."""
         last = self.db.execute("SELECT hash FROM log ORDER BY id DESC LIMIT 1").fetchone()
         previous = last[0] if last else ""
-        row = [float(self.clock()), session.conversation_id, session.role, mask(str(tool))[:60], outcome,
-               json.dumps(mask(args), sort_keys=True, default=str), mask(note), cents]
-        self.db.execute("INSERT INTO log (at, conversation, role, tool, outcome, args, note, cents, "
-                        "previous, hash) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        row = [float(self.clock()), *line, outcome, note, cents]
+        self.db.execute("INSERT INTO log (at, conversation, role, customer_id, tool, args, outcome, note, "
+                        "cents, previous, hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (*row, previous, _fingerprint(previous, row)))
 
     def log_is_intact(self):
         """Each line carries a fingerprint of the one before it, so an edited line shows up."""
         previous = ""
         for *row, saved_previous, saved in self.db.execute(
-                "SELECT at, conversation, role, tool, outcome, args, note, cents, previous, hash "
-                "FROM log ORDER BY id"):
+                "SELECT at, conversation, role, customer_id, tool, args, outcome, note, cents, "
+                "previous, hash FROM log ORDER BY id"):
             if saved_previous != previous or saved != _fingerprint(previous, row):
                 return False
             previous = saved
         return True
 
-    def _cents(self, rule, args):
-        return round(args[rule["counts_as_spend"]] * 100) if "counts_as_spend" in rule else 0
+    def _cents(self, tool, args):
+        spend = self.policy["tools"][tool].get("counts_as_spend")
+        return args[spend] if spend else 0
 
     def _one(self, sql, *values):
         return self.db.execute(sql, values).fetchone()[0]
@@ -252,4 +326,9 @@ class Transaction:
         self.db.execute("BEGIN IMMEDIATE")
 
     def __exit__(self, error_type, *_):
-        self.db.execute("ROLLBACK" if error_type else "COMMIT")
+        try:
+            self.db.execute("ROLLBACK" if error_type else "COMMIT")
+        except sqlite3.Error:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise

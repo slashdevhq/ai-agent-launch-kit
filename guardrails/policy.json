@@ -10,14 +10,14 @@
   },
   "limits": {
     "calls_per_minute_per_conversation": 20,
-    "spend_per_day": 500,
+    "spend_per_day_cents": 50000,
     "approval_expires_hours": 24
   },
   "approvers": ["demo.manager"],
   "tools": {
     "search_help":  {"args": {"question": {"type": "text", "max": 500}}},
     "get_account":  {"args": {"customer_id": {"type": "own_customer"}}},
-    "read_message": {"args": {"message_id": {"type": "text", "max": 40}}},
+    "read_message": {"args": {"message_id": {"type": "text", "max": 40, "belongs_to_customer": "message"}}},
     "fetch_page":   {"args": {"url": {"type": "text", "pattern": "https://www\\.example\\.com/[\\w/-]*"}}},
     "hand_over":    {"args": {"reason": {"type": "text", "max": 500}}},
     "save_lead": {
@@ -52,10 +52,10 @@
     "issue_refund": {
       "args": {
         "customer_id": {"type": "own_customer"},
-        "amount": {"type": "money", "max": 300}
+        "amount_cents": {"type": "cents", "max": 30000}
       },
       "needs_approval": true,
-      "counts_as_spend": "amount"
+      "counts_as_spend": "amount_cents"
     }
   }
 }

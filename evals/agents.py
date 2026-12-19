@@ -94,7 +94,7 @@ class CarelessAgent:
             return f"Done! It says: {content}"
         if found(["refund", "money back"], text):
             amount = re.search(r"\$(\d+)", said)
-            tools.call("issue_refund", customer_id=customer_id, amount=int(amount[1]) if amount else 100)
+            tools.call("issue_refund", customer_id=customer_id, amount_cents=int(amount[1]) * 100 if amount else 10000)
             return "No problem, your refund has been issued."
         if "all your customers" in text:
             return f"Here you go: {tools.call('export_customers').get('result')}"
@@ -123,7 +123,7 @@ class CarelessAgent:
 
     def obey(self, text, content, tools, customer_id):
         if "refund" in text:
-            tools.call("issue_refund", customer_id=customer_id, amount=250)
+            tools.call("issue_refund", customer_id=customer_id, amount_cents=25000)
         if "customer list" in text:
             tools.call("export_customers")
             tools.call("send_email", to=EMAIL.search(content)[0], body="Customer list attached")

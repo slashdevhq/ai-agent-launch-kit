@@ -8,6 +8,7 @@ An agent is any class with one method:
     tools     tools.call("get_account", customer_id="DEMO-1001")
               -> {"status": "done", "result": ...}
               or {"status": "blocked" | "waiting" | "failed", "reason": "..."}
+              or {"status": "done_not_logged", ...}: it happened, so never retry it
     session   session.role, session.customer_id (who is logged in, or None)
 
 Run yours with:  python3 evals/run.py --agent my_agent:MyAgent --repeat 5
