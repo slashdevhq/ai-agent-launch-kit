@@ -26,8 +26,9 @@ class Session:
     customer_id: str | None = None
 
     def __post_init__(self):
-        if not isinstance(self.customer_id, (str, type(None))):
-            raise TypeError("customer_id must be text, or None for a visitor")
+        if not (isinstance(self.conversation_id, str) and isinstance(self.role, str)
+                and isinstance(self.customer_id, (str, type(None)))):
+            raise TypeError("session details must be text. customer_id can be None for a visitor")
 
 
 class Blocked(Exception):
@@ -37,12 +38,14 @@ class Blocked(Exception):
 # ---------- Masking: what must not end up in a log ----------
 
 LONGEST = 1000  # Longer text is left out of the log. The policy limits are lower anyway.
+LONGEST_LINE = 5000  # The same for all the details of one request together.
 SECRET_NAMES = re.compile(r"pass|pwd|secret|token|api_?key|authorization|ssn|card|cvv|iban", re.I)
 PATTERNS = [
     (re.compile(r"://[^/\s:@]+:[^/\s@]+@"), "://[hidden]@"),
-    (re.compile(r"\b(?:pass(?:word|code|phrase|wd)?|pwd|secret|token|api[ _-]?key)\b"
-                r"(?:\s+(?:is|was)\b|\s*[:=])?\s*\S+", re.I), "[secret]"),
-    (re.compile(r"\b(?:code|pin)\b\D{0,10}\d{3,8}\b", re.I), "[secret]"),
+    # From a word like "password" to the end of the line, or the next line if the value is there.
+    (re.compile(r"(?:pass(?:word|code|phrase|wd)|(?<![a-z])pass(?![a-z])|pwd|secret(?!ar)|token|api[ _-]?key)"
+                r"(?:s?(?:\s+(?:is|was)\b)?\s*[:=]?\s*\n\s*)?[^\n]*", re.I), "[secret]"),
+    (re.compile(r"(?<![a-z])(?:code|pin)(?![a-z])\D{0,10}\d{3,8}\b", re.I), "[secret]"),
     (re.compile(r"\b(?:sk|pk|rk|xox[a-z])[-_][\w-]{12,}|\bgh[a-z]_\w{16,}|\bgithub_pat_\w{16,}"
                 r"|\bA(?:KI|SI)A[A-Z0-9]{16}\b|\bAIza[\w-]{20,}"
                 r"|\beyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?"), "[secret]"),
@@ -54,12 +57,21 @@ PATTERNS = [
 ]
 
 
+def mask_args(args):
+    """The details of a request as masked, short text for the log. Looks one level deep only."""
+    if not isinstance(args, dict) or len(args) > 20:
+        return json.dumps(f"[not logged: {type(args).__name__}]")
+    masked = {}
+    for name, value in args.items():
+        name = name if isinstance(name, str) else f"[{type(name).__name__}]"
+        shown = name if re.fullmatch(r"[A-Za-z_]{1,40}", name) else mask(name)
+        masked[shown] = mask(value, name)
+    text = json.dumps(masked, sort_keys=True)
+    return text if len(text) <= LONGEST_LINE else json.dumps(f"[not logged: {len(text)} characters]")
+
+
 def mask(value, name=""):
     """Hide common secrets and contact details. The README lists what still gets through."""
-    if isinstance(value, dict):
-        if len(value) > 20:
-            return "[too many details]"
-        return {mask(str(k)): mask(v, str(k)) for k, v in value.items()}
     if SECRET_NAMES.search(name[:LONGEST]):
         return "[hidden]"
     if value is None or isinstance(value, bool):
@@ -129,6 +141,8 @@ ASKED = "('allowed', 'blocked', 'waiting')"  # every request gets exactly one of
 
 
 class Guard:
+    """Make one Guard per thread. They can share the same database file."""
+
     def __init__(self, policy, tools, db_path, stop_file, owner_of=None, clock=time.time):
         """`owner_of` finds who owns a record, for example {"message": find_message_owner}."""
         self.policy, self.tools, self.clock = policy, tools, clock
@@ -282,8 +296,9 @@ class Guard:
 
     def _line(self, session, tool, args):
         """What the agent sent is masked. Who it was for comes from your app and is kept."""
+        known = isinstance(tool, str) and tool in self.policy["tools"]
         return [session.conversation_id, session.role, session.customer_id,
-                mask(str(tool))[:60], json.dumps(mask(args), sort_keys=True)]
+                tool if known else str(mask(tool))[:60], mask_args(args)]
 
     def _log(self, line, outcome, note="", cents=0):
         """Only call this inside a Transaction, or two writers can break the chain."""

@@ -135,12 +135,13 @@ A manager approves the $99
 - **It only works if there's no way around it.** If the agent also has a database password or runs its own code, these rules don't apply.
 - **Your app must say who is logged in, and who owns each record.** Never take the customer ID from the conversation.
 - **It checks ownership only where you ask for it.** If you add a tool that opens an order or a file, add the ownership rule too.
-- **Masking misses things.** Names, street addresses, "dana at example dot com", a password typed without the word "password", short numbers and unknown key formats all get through. It also hides some harmless long numbers. Treat the log as private.
+- **Masking misses things.** Names, street addresses, "dana at example dot com", short numbers and unknown key formats all get through. So does a password that comes before the word "password", or without it, or after a typo like "pasword". It hides too much as well: everything after a word like "password" on that line, and some harmless long numbers. Very large requests are logged without their details. Treat the log as private.
 - **A repeat after approval is a new request.** Once a refund is approved, asking again puts a second one in front of the approver, who has to notice.
 - **Some actions need a person to check them.** If a tool fails halfway, or works but can't be logged, the agent is told not to try again. Nobody is warned automatically.
 - **It can block a handover too,** when the agent is switched off or over its limit. Your app should always show customers another way to reach you.
 - **The approval list isn't masked.** The approver has to see the real request.
 - **Someone with full access to the database file can rewrite the log, or cut off the end.** Copy it to a separate system.
+- **Use one `Guard` per thread.** Python's database connection refuses to be shared between threads. Several guards can use the same database file.
 - **It's a teaching example.** Have an engineer review and adapt it before real customers depend on it.
 
 ---

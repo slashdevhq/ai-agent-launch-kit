@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from guard import Guard, Session, mask
+from guard import Guard, Session, mask, mask_args
 
 POLICY = (Path(__file__).parent / "policy.json").read_text()
 ME = "DEMO-1001"
@@ -57,9 +57,11 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.status(Session("c", "support"), "get_account", customer_id=None), "blocked")
         self.assertEqual(self.ran, [])
 
-    def test_customer_id_must_be_text(self):
-        with self.assertRaises(TypeError):  # 123 and "123" would not match in the database.
-            Session("c", "support", 123)
+    def test_session_details_must_be_text(self):
+        # 123 and "123" would not match in the database, and the log check would fail for good.
+        for details in (("c", "support", 123), (123, "support", ME), ("c", 123, ME), (None, "support")):
+            with self.assertRaises(TypeError):
+                Session(*details)
 
     def test_bad_arguments_are_refused(self):
         for amount in (0, -5, 30001, 9900.0, 1e-9, float("nan"), float("inf"), True, "50", None):
@@ -169,8 +171,8 @@ class GuardTest(unittest.TestCase):
         self.assertIn("[email]", log)
 
     def test_mask_keeps_useful_details(self):
-        self.assertEqual(mask({"customer_id": ME, "day": "2027-03-01", "amount": 99}),
-                         {"customer_id": ME, "day": "2027-03-01", "amount": 99})
+        details = {"customer_id": ME, "day": "2027-03-01", "amount": 99}
+        self.assertEqual(json.loads(mask_args(details)), details)
         self.assertEqual(mask("(555) 555-0142"), "[number]")
         self.assertEqual(mask(4111111111111111), "[number]")
 
@@ -268,9 +270,48 @@ class GuardTest(unittest.TestCase):
                          if part in masked]
             self.assertEqual(left_over, [], text)
 
+    def test_the_rest_of_the_line_after_a_password_word_is_hidden(self):
+        for text in ("client_secret=hunter2", "access_token=hunter2", "DB_PASSWORD=hunter2", "DB_PASS=hunter2",
+                     "new_password: hunter2", "passwords: one two hunter2", "apiKey: hunter2",
+                     "my password for the portal is hunter2", "password: correct horse hunter2",
+                     "Password:\nhunter2", "my password is\n\nhunter2"):
+            self.assertNotIn("hunter2", mask(text), text)
+        self.assertEqual(mask("password: a b c\nI need a visit"), "[secret]\nI need a visit")
+        for text in ("a passenger compass", "ask the secretary"):
+            self.assertEqual(mask(text), text)
+
+    def test_names_of_tools_and_details_stay_readable(self):
+        self.policy["roles"]["support"]["tools"].append("reset_password")
+        self.policy["tools"]["reset_password"] = {"args": {"customer_id": {"type": "own_customer"}}}
+        self.guard.tools["reset_password"] = lambda customer_id: "ok"
+        self.status(SUPPORT, "reset_password", customer_id=ME, api_key="hunter2")
+        self.assertEqual(self.guard.db.execute("SELECT tool, args FROM log").fetchone(),
+                         ("reset_password", json.dumps({"api_key": "[hidden]", "customer_id": ME})))
+
+    def test_odd_input_is_always_logged_and_stays_small(self):
+        deep = {}
+        for _ in range(100_000):
+            deep = {"a": deep}
+        wide = "a" * 900
+        for _ in range(3):
+            wide = {str(n): wide for n in range(20)}
+        odd = [deep, {"customer_id": deep}, wide, {"customer_id": wide}, {10 ** 5000: 1}, {"a": 10 ** 5000},
+               {f"{n}{'b' * 900}": "\ud800\u4e2d" * 450 for n in range(20)}, 10 ** 5000, [deep]]
+        for args in odd:
+            self.now += 61
+            self.assertEqual(self.guard.call(SUPPORT, "get_account", args)["status"], "blocked")
+        for tool in (10 ** 5000, [deep], deep):
+            self.now += 61
+            self.assertEqual(self.guard.call(SUPPORT, tool, {"customer_id": ME})["status"], "blocked")
+        self.assertEqual(self.outcomes(), ["blocked"] * (len(odd) + 3))
+        self.assertLess(self.guard.db.execute("SELECT MAX(LENGTH(args)) FROM log").fetchone()[0], 5001)
+        self.assertIn("not logged", mask_args({str(n): 1 for n in range(21)}))
+        self.assertTrue(self.guard.log_is_intact())
+
     def test_known_gaps_in_masking(self):
         """Documented in the README. If these change, change the README too."""
-        for text in ("Dana Demo", "12 Demo Street", "dana at example dot com", "hunter2"):
+        for text in ("Dana Demo", "12 Demo Street", "dana at example dot com", "hunter2",
+                     "hunter2 is what I log in with", "pasword hunter2"):
             self.assertEqual(mask(text), text)
 
     def test_log_keeps_the_approver_and_the_customer(self):
